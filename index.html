@@ -2207,8 +2207,14 @@ function obtenerDatosSeguidoresMes(cuenta, anio, redSocial, mesIndex) {
     const filas = obtenerHojaPrincipalInsensible(nombreHoja);
     if (!filas || filas.length <= 1) return { total: 0, ganados: 0 };
 
-    const idxTotalSeg = obtenerIndiceColumna(filas, ['seguidores acumulados', 'total seguidores', 'seguidores totales', 'suscriptores totales', 'seguidores', 'suscriptores']);
-    const idxNuevosSeg = obtenerIndiceColumna(filas, ['nuevos seguidores', 'suscriptores ganados', 'seguidores ganados']);
+    // Columna de "Nuevos Seguidores" (la que se muestra tal cual en el Excel)
+    const idxNuevosSeg = obtenerIndiceColumna(filas, ['nuevos seguidores', 'suscriptores ganados', 'seguidores ganados', 'nuevos suscriptores', 'seguidores nuevos']);
+    // Columna de seguidores totales/acumulados (nunca la de nuevos)
+    let idxTotalSeg = obtenerIndicesSeguidores(filas).idxTotal;
+    if (idxTotalSeg === -1) {
+        const generico = obtenerIndiceColumna(filas, ['seguidores', 'suscriptores']);
+        if (generico !== -1 && generico !== idxNuevosSeg) idxTotalSeg = generico;
+    }
     
     const mesesNombres = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
     const mesBuscado = mesesNombres[mesIndex];
@@ -2225,7 +2231,7 @@ function obtenerDatosSeguidoresMes(cuenta, anio, redSocial, mesIndex) {
         }
     });
 
-    return { total: totalMes, ganados: ganadosMes };
+    return { total: totalMes, ganados: ganadosMes, tieneNuevos: idxNuevosSeg !== -1 };
 }
 
 let chartMetaInstance = null;
@@ -2269,8 +2275,9 @@ function actualizarModuloMetasSeguidores() {
             ultimoTotalSeguidoresRegistrado = datosMes.total;
         }
 
+        // Se usa directamente la columna "Nuevos Seguidores" del Excel; la resta de totales solo si esa columna no existe
         let ganadosCalculados = datosMes.ganados;
-        if (datosMes.total > 0 && idx > 0) {
+        if (!datosMes.tieneNuevos && datosMes.total > 0 && idx > 0) {
             const mesAnteriorDatos = obtenerDatosSeguidoresMes(cuenta, anio, redSocial, idx - 1);
             if (mesAnteriorDatos.total > 0) {
                 ganadosCalculados = datosMes.total - mesAnteriorDatos.total;
@@ -2750,4 +2757,4 @@ window.addEventListener('DOMContentLoaded', () => {
 <script src="permissions.js"></script> 
 <script src="supabase-auth.js"></script>
 </body>
-</html> 
+</html>
