@@ -729,27 +729,57 @@ function filtrarFilas(filas, indexAnio = 0, indexMes = 1) {
 
 function limpiarValorNum(val) {
     if (val === null || val === undefined || val === '') return 0;
-    const num = parseFloat(val.toString().replace(/[^0-9.-]+/g, ''));
+    let texto = val.toString().trim();
+    // Valores con coma decimal y unidad (ej. "2,63s") -> "2.63s"
+    if (/^-?\d+,\d{1,2}\s*[a-zA-Z]+$/.test(texto)) {
+        texto = texto.replace(',', '.');
+    }
+    const num = parseFloat(texto.replace(/[^0-9.-]+/g, ''));
     return isNaN(num) ? 0 : num;
+}
+
+// Quita acentos, pasa a minúsculas y unifica espacios para comparar encabezados
+function normalizarEncabezado(texto) {
+    return (texto || '').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ');
 }
 
 function obtenerIndiceColumna(filas, nombresPosibles) {
     if (!filas || filas.length === 0) return -1;
-    const encabezados = filas[0].map(h => h ? h.toString().toLowerCase().trim().replace(/\s+/g, ' ') : '');
+    const encabezados = filas[0].map(h => h ? normalizarEncabezado(h) : '');
     const opciones = Array.isArray(nombresPosibles) ? nombresPosibles : [nombresPosibles];
 
     for (const opcion of opciones) {
-        const buscado = opcion.toLowerCase().trim().replace(/\s+/g, ' ');
+        const buscado = normalizarEncabezado(opcion);
         const idxExacto = encabezados.findIndex(e => e === buscado);
         if (idxExacto !== -1) return idxExacto;
     }
 
     for (const opcion of opciones) {
-        const buscado = opcion.toLowerCase().trim().replace(/\s+/g, ' ');
+        const buscado = normalizarEncabezado(opcion);
         const idxParcial = encabezados.findIndex(e => e.includes(buscado));
         if (idxParcial !== -1) return idxParcial;
     }
     return -1;
+}
+
+// Ubica la columna de seguidores totales (acumulados) y la de seguidores nuevos, sin confundirlas
+function obtenerIndicesSeguidores(filas) {
+    const idxTotal = obtenerIndiceColumna(filas, [
+        'seguidores acumulados', 'total seguidores', 'total de seguidores', 'seguidores totales',
+        'suscriptores totales', 'total suscriptores', 'total de suscriptores', 'suscriptores acumulados'
+    ]);
+
+    let idxNuevos = obtenerIndiceColumna(filas, [
+        'nuevos seguidores', 'suscriptores ganados', 'seguidores ganados', 'nuevos suscriptores', 'seguidores nuevos'
+    ]);
+
+    if (idxNuevos === -1) {
+        const generico = obtenerIndiceColumna(filas, ['seguidores', 'suscriptores']);
+        if (generico !== -1 && generico !== idxTotal) idxNuevos = generico;
+    }
+    if (idxNuevos === idxTotal) idxNuevos = -1;
+
+    return { idxTotal, idxNuevos };
 }
 
 function actualizarTodo() {
@@ -1051,23 +1081,42 @@ function renderNuevosGraficosEspecificos(filasFiltradas, todasLasFilas) {
 
         const idxViews = obtenerIndiceColumna(todasLasFilas, ['visualizaciones totales de videos', 'video views', 'visualizaciones', 'vistas']);
         const idxAlc = obtenerIndiceColumna(todasLasFilas, ['alcance', 'alcance total']);
-        const idxWatchTime = obtenerIndiceColumna(todasLasFilas, ['tiempo promedio de reproduccion', 'average watch time']);
-        const idxCompletion = obtenerIndiceColumna(todasLasFilas, ['porcentaje de video visto completo', 'completion rate']);
+        const idxWatchTime = obtenerIndiceColumna(todasLasFilas, [
+            'tiempo promedio de reproduccion', 'tiempo de reproduccion promedio', 'tiempo medio de reproduccion',
+            'duracion promedio de reproduccion', 'tiempo promedio de visualizacion', 'tiempo promedio de vista',
+            'average watch time', 'avg watch time', 'tiempo de reproduccion'
+        ]);
+        const idxCompletion = obtenerIndiceColumna(todasLasFilas, [
+            'porcentaje de video visto completo', 'porcentaje de videos vistos completos', 'video visto completo',
+            'tasa de finalizacion', 'completion rate'
+        ]);
 
         let dataViews = new Array(12).fill(0);
         let dataAlc = new Array(12).fill(0);
         let dataWatchTime = new Array(12).fill(0);
         let dataCompletion = new Array(12).fill(0);
+        let cntWatchTime = new Array(12).fill(0);
+        let cntCompletion = new Array(12).fill(0);
 
         filasFiltradas.forEach(f => {
             const m = obtenerIndiceMes(f[1]);
             if (m !== -1) {
                 if (idxViews !== -1) dataViews[m] += limpiarValorNum(f[idxViews]);
                 if (idxAlc !== -1) dataAlc[m] += limpiarValorNum(f[idxAlc]);
-                if (idxWatchTime !== -1) dataWatchTime[m] += limpiarValorNum(f[idxWatchTime]);
-                if (idxCompletion !== -1) dataCompletion[m] += limpiarValorNum(f[idxCompletion]);
+                if (idxWatchTime !== -1 && f[idxWatchTime] !== '' && f[idxWatchTime] !== null && f[idxWatchTime] !== undefined) {
+                    dataWatchTime[m] += limpiarValorNum(f[idxWatchTime]);
+                    cntWatchTime[m]++;
+                }
+                if (idxCompletion !== -1 && f[idxCompletion] !== '' && f[idxCompletion] !== null && f[idxCompletion] !== undefined) {
+                    dataCompletion[m] += limpiarValorNum(f[idxCompletion]);
+                    cntCompletion[m]++;
+                }
             }
         });
+
+        // Tiempo promedio y % visto completo son promedios: si un mes tiene varias filas se promedian, no se suman
+        dataWatchTime = dataWatchTime.map((v, i) => cntWatchTime[i] > 0 ? parseFloat((v / cntWatchTime[i]).toFixed(2)) : 0);
+        dataCompletion = dataCompletion.map((v, i) => cntCompletion[i] > 0 ? parseFloat((v / cntCompletion[i]).toFixed(2)) : 0);
 
         crearOActualizarChart('chart-redes-1', 'line', mesesLabels, [
             { label: 'Visualizaciones Totales', data: dataViews, borderColor: '#000000', fill: false },
@@ -1214,19 +1263,24 @@ function renderGraficaProyeccionUsuariosFacebook(filas) {
 // Calcula seguidores actuales y crecimiento estimado (run rate) de una hoja de red social en el año seleccionado
 function calcularProyeccionSeguidoresHoja(nombreHoja, anioSel) {
     const filas = obtenerHojaPrincipalInsensible(nombreHoja);
-    if (!filas || filas.length <= 1) return { actual: 0, crecimiento: 0 };
+    if (!filas || filas.length <= 1) return { actual: 0, crecimiento: 0, tieneTotal: false };
 
-    const idxTotal = obtenerIndiceColumna(filas, ['seguidores acumulados', 'total seguidores', 'seguidores totales', 'suscriptores totales']);
-    const idxNuevos = obtenerIndiceColumna(filas, ['nuevos seguidores', 'suscriptores ganados', 'seguidores ganados', 'seguidores']);
+    const { idxTotal, idxNuevos } = obtenerIndicesSeguidores(filas);
 
     let totalPorMes = new Array(12).fill(0);
     let nuevosPorMes = new Array(12).fill(0);
     let mesTieneDatos = new Array(12).fill(false);
 
+    // Si el año o el mes vienen vacíos (celdas combinadas), se arrastra el último valor visto
+    let anioFila = '';
+    let mesFila = '';
+
     filas.slice(1).forEach(f => {
-        const rowAnio = f[0] ? f[0].toString().trim() : '';
-        if (rowAnio !== anioSel.toString()) return;
-        const m = obtenerIndiceMes(f[1]);
+        if (f[0]) anioFila = f[0].toString().trim();
+        if (f[1]) mesFila = f[1].toString().trim();
+
+        if (anioFila !== anioSel.toString()) return;
+        const m = obtenerIndiceMes(mesFila);
         if (m === -1) return;
 
         if (idxTotal !== -1) {
@@ -1236,7 +1290,7 @@ function calcularProyeccionSeguidoresHoja(nombreHoja, anioSel) {
                 mesTieneDatos[m] = true;
             }
         }
-        if (idxNuevos !== -1 && idxNuevos !== idxTotal) {
+        if (idxNuevos !== -1) {
             const n = limpiarValorNum(f[idxNuevos]);
             nuevosPorMes[m] += n;
             if (n !== 0) mesTieneDatos[m] = true;
@@ -1247,22 +1301,31 @@ function calcularProyeccionSeguidoresHoja(nombreHoja, anioSel) {
     const mesesConDatos = mesTieneDatos.filter(Boolean).length;
 
     let actual = 0;
-    for (let i = 11; i >= 0; i--) {
+    let ultimoMesTotal = -1;
+    let primerMesTotal = -1;
+    for (let i = 0; i < 12; i++) {
         if (totalPorMes[i] > 0) {
-            actual = totalPorMes[i];
-            break;
+            if (primerMesTotal === -1) primerMesTotal = i;
+            ultimoMesTotal = i;
         }
     }
+    const tieneTotal = ultimoMesTotal !== -1;
+    if (tieneTotal) actual = totalPorMes[ultimoMesTotal];
     if (actual === 0) actual = Math.max(0, sumaNuevos);
 
     let crecimiento;
     if (mesesConDatos === 0) {
         crecimiento = Math.round(actual * 0.15);
+    } else if (sumaNuevos > 0) {
+        crecimiento = Math.max(0, Math.round((sumaNuevos / mesesConDatos) * 12));
+    } else if (tieneTotal && ultimoMesTotal > primerMesTotal) {
+        // Sin columna de nuevos seguidores: se calcula con la diferencia entre el primer y el último total registrado
+        crecimiento = Math.max(0, Math.round(((totalPorMes[ultimoMesTotal] - totalPorMes[primerMesTotal]) / (ultimoMesTotal - primerMesTotal)) * 12));
     } else {
         crecimiento = Math.max(0, Math.round((sumaNuevos / mesesConDatos) * 12));
     }
 
-    return { actual, crecimiento };
+    return { actual, crecimiento, tieneTotal };
 }
 
 function renderizarResumenGeneral() {
@@ -1307,7 +1370,8 @@ function renderizarResumenGeneral() {
 
         const idxAlc = obtenerIndiceColumna(filas, ['alcance', 'alcance total']);
         const idxImp = obtenerIndiceColumna(filas, ['impresiones']);
-        const idxSeg = obtenerIndiceColumna(filas, ['nuevos seguidores', 'suscriptores ganados', 'seguidores ganados', 'seguidores']);
+        // Solo la columna de seguidores NUEVOS (nunca la de totales acumulados)
+        const idxSeg = obtenerIndicesSeguidores(filas).idxNuevos;
         
         let idxInt = -1;
         if (item.red === 'Instagram') {
@@ -1349,6 +1413,7 @@ function renderizarResumenGeneral() {
     const anioSiguiente = parseInt(anioSel) + 1;
     document.getElementById('titulo-proyeccion-seccion').innerText = `Proyección del Año Siguiente (${anioSiguiente})`;
 
+    // Valores de respaldo (solo se usan para Repuestos Acquaroni si la hoja no trae seguidores totales)
     const seguidoresBaseActuales = {
         'Facebook': 102000,
         'Instagram': 7690,
@@ -1360,14 +1425,12 @@ function renderizarResumenGeneral() {
     if (tbodySeg) {
         tbodySeg.innerHTML = '';
         mapasHojas.forEach(item => {
-            let actualBase;
-            let estCrecimiento;
+            // Todas las cuentas toman los seguidores directamente de su hoja del Excel
+            const datosCuenta = calcularProyeccionSeguidoresHoja(item.hoja, anioSel);
+            let actualBase = datosCuenta.actual;
+            let estCrecimiento = datosCuenta.crecimiento;
 
-            if (cuenta === 'aztec' || cuenta === 'ultra') {
-                const datosCuenta = calcularProyeccionSeguidoresHoja(item.hoja, anioSel);
-                actualBase = datosCuenta.actual;
-                estCrecimiento = datosCuenta.crecimiento;
-            } else {
+            if (cuenta === 'acquaroni' && !datosCuenta.tieneTotal) {
                 actualBase = seguidoresBaseActuales[item.red] || 10000;
                 estCrecimiento = Math.round(actualBase * 0.15);
             }
@@ -2687,4 +2750,4 @@ window.addEventListener('DOMContentLoaded', () => {
 <script src="permissions.js"></script> 
 <script src="supabase-auth.js"></script>
 </body>
-</html>
+</html> 
